@@ -1,0 +1,101 @@
+diff --git a/server/src/main/java/com/pyamsoft/tetherfi/server/proxy/session/netty/handler/DomainBlocklist.kt b/server/src/main/java/com/pyamsoft/tetherfi/server/proxy/session/netty/handler/DomainBlocklist.kt
+new file mode 100644
+index 0000000..a969a43
+--- /dev/null
++++ b/server/src/main/java/com/pyamsoft/tetherfi/server/proxy/session/netty/handler/DomainBlocklist.kt
+@@ -0,0 +1,45 @@
++/*
++ * Copyright 2026 pyamsoft
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at:
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ */
++
++package com.pyamsoft.tetherfi.server.proxy.session.netty.handler
++
++import androidx.annotation.CheckResult
++
++/**
++ * Optional data-saver add-on: refuses proxy connections to chosen domains (and their subdomains).
++ * Everything is OFF by default, so behavior is unchanged unless a preset is enabled.
++ */
++internal object DomainBlocklist {
++
++  // Flip these to true (or later wire them to a settings screen) to enable a preset.
++  @JvmField @Volatile var blockVideo: Boolean = false
++  @JvmField @Volatile var blockSocial: Boolean = false
++  @JvmField @Volatile var customDomains: Set<String> = emptySet()
++
++  private val VIDEO =
++      setOf("youtube.com", "googlevideo.com", "ytimg.com", "youtu.be", "tiktok.com", "tiktokcdn.com")
++
++  private val SOCIAL =
++      setOf("facebook.com", "fbcdn.net", "instagram.com", "cdninstagram.com", "x.com", "twitter.com")
++
++  @CheckResult
++  fun isBlocked(host: String?): Boolean {
++    if (host.isNullOrBlank()) return false
++    val h = host.trim().trimEnd('.').lowercase()
++
++    if (blockVideo && matches(h, VIDEO)) return true
++    if (blockSocial && matches(h, SOCIAL)) return true
++    return matches(h, customDomains)
++  }
++
++  @CheckResult
++  private fun matches(host: String, domains: Set<String>): Boolean =
++      domains.any { host == it || host.endsWith(".$it") }
++}
+diff --git a/server/src/main/java/com/pyamsoft/tetherfi/server/proxy/session/netty/handler/http/Http1ProxyHandler.kt b/server/src/main/java/com/pyamsoft/tetherfi/server/proxy/session/netty/handler/http/Http1ProxyHandler.kt
+index 22d1b2e..0f71a20 100644
+--- a/server/src/main/java/com/pyamsoft/tetherfi/server/proxy/session/netty/handler/http/Http1ProxyHandler.kt
++++ b/server/src/main/java/com/pyamsoft/tetherfi/server/proxy/session/netty/handler/http/Http1ProxyHandler.kt
+@@ -269,6 +269,13 @@ private constructor(
+       return
+     }
+ 
++    // Optional data-saver blocklist
++    if (DomainBlocklist.isBlocked(parsed.resolvedHostName)) {
++      Timber.w { "($channelId) DROP: $tag Blocked by domain blocklist: ${parsed.resolvedHostName}" }
++      sendErrorAndClose(ctx, msg)
++      return
++    }
++
+     val remoteClient = serverChannel.remoteAddress().cast<InetSocketAddress>()
+     if (remoteClient == null) {
+       Timber.w { "($channelId) DROP: $tag remoteClient IP is NULL" }
+@@ -470,6 +477,13 @@ private constructor(
+       return
+     }
+ 
++    // Optional data-saver blocklist
++    if (DomainBlocklist.isBlocked(parsed.resolvedHostName)) {
++      Timber.w { "($channelId) DROP: $tag Blocked by domain blocklist: ${parsed.resolvedHostName}" }
++      sendErrorAndClose(ctx, msg)
++      return
++    }
++
+     val remoteClient = serverChannel.remoteAddress().cast<InetSocketAddress>()
+     if (remoteClient == null) {
+       Timber.w { "($channelId) DROP: $tag remoteClient IP is NULL" }
+diff --git a/server/src/main/java/com/pyamsoft/tetherfi/server/proxy/session/netty/handler/socks/SocksProxyHandler.kt b/server/src/main/java/com/pyamsoft/tetherfi/server/proxy/session/netty/handler/socks/SocksProxyHandler.kt
+index 7bca488..f18b369 100644
+--- a/server/src/main/java/com/pyamsoft/tetherfi/server/proxy/session/netty/handler/socks/SocksProxyHandler.kt
++++ b/server/src/main/java/com/pyamsoft/tetherfi/server/proxy/session/netty/handler/socks/SocksProxyHandler.kt
+@@ -159,6 +159,13 @@ internal constructor(
+       return
+     }
+ 
++    // Optional data-saver blocklist
++    if (DomainBlocklist.isBlocked(dstAddr)) {
++      Timber.w { "($channelId) DROP: $tag Blocked by domain blocklist: $dstAddr" }
++      sendFailureAndClose(ctx, msg)
++      return
++    }
++
+     val client = getTetherClient(ctx)
+     if (client == null) {
+       Timber.w { "($channelId) DROP: $tag TetherClient is NULL" }
